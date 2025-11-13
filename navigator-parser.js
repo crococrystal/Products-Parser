@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         Product Data Widget — horizontal CSV
 // @namespace    alexcrystal.tools
-// @version      4.1
+// @version      4.2
 // @description  Кнопка "Данные товара" → парсинг .props_table → горизонтальная таблица + CSV/TSV
 // @match        *://*/*
 // @run-at       document-end
 // @grant        GM_setClipboard
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @updateURL    https://raw.githubusercontent.com/crococrystal/Products-Parser/main/navigator-parser.js
+// @downloadURL  https://raw.githubusercontent.com/crococrystal/Products-Parser/main/navigator-parser.js
 // ==/UserScript==
 
 (() => {
@@ -129,7 +131,7 @@
   const IS_FMARK = /fmark\.ru$/.test(HOST);
   const STORAGE_KEY = '__PDW_NAV_PARSER_STATE_V1__';
   const UPDATE_STATE_KEY = '__PDW_NAV_UPDATE_STATE_V1__';
-  const APP_VERSION = '4.1';
+  const APP_VERSION = '4.2';
   const UPDATE_CONFIG = {
     infoUrl: 'https://raw.githubusercontent.com/crococrystal/Products-Parser/main/latest.json', // URL к JSON манифесту с информацией об обновлениях
     downloadUrl: 'https://raw.githubusercontent.com/crococrystal/Products-Parser/main/navigator-parser.js', // Прямая ссылка на скрипт (опционально, можно указать в манифесте)
@@ -170,19 +172,7 @@
     if (data.items && typeof data.items === 'object') {
       for (const [sku, entry] of Object.entries(data.items)) {
         if (!sku) continue;
-        const cols = entry && Array.isArray(entry.columns) ? entry.columns : [];
-        base.items[sku] = {
-          sku,
-          name: entry && entry.name ? entry.name : '',
-          host: entry && entry.host ? entry.host : '',
-          updatedAt: entry && entry.updatedAt ? entry.updatedAt : 0,
-          columns: cols.map(c => ({
-            field: c && c.field ? c.field : '',
-            type: c && c.type ? c.type : '',
-            ruLabel: c && c.ruLabel ? c.ruLabel : '',
-            value: c && c.value != null ? c.value : ''
-          }))
-        };
+        base.items[sku] = normalizeStoreEntry(entry, sku);
       }
     }
     if (Array.isArray(data.order)) {
@@ -194,6 +184,69 @@
     return base;
   }
   const NAV_LINE_HEIGHT = 20;
+
+  function normalizeHostKey(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    return raw || 'unknown';
+  }
+
+  function createEmptyStoreEntry(sku) {
+    return { sku, hostData: {}, hostOrder: [], lastUpdatedAt: 0 };
+  }
+
+  function ensureHostOrder(entry, hostKey) {
+    if (!entry || !hostKey) return;
+    if (!Array.isArray(entry.hostOrder)) entry.hostOrder = [];
+    if (!entry.hostOrder.includes(hostKey)) entry.hostOrder.push(hostKey);
+  }
+
+  function getEntryHostKeys(entry) {
+    if (!entry) return [];
+    const keys = Array.isArray(entry.hostOrder) && entry.hostOrder.length
+      ? entry.hostOrder.slice()
+      : Object.keys(entry.hostData || {});
+    return keys.filter(key => key && entry.hostData && entry.hostData[key]);
+  }
+
+  function hasHostData(entry) {
+    return !!(entry && entry.hostData && Object.keys(entry.hostData).length);
+  }
+
+  function normalizeStoreEntry(rawEntry, sku) {
+    const entry = createEmptyStoreEntry(sku);
+    if (!rawEntry || typeof rawEntry !== 'object') return entry;
+    const hasHostData = rawEntry.hostData && typeof rawEntry.hostData === 'object';
+    if (hasHostData) {
+      for (const [key, hostEntry] of Object.entries(rawEntry.hostData)) {
+        if (!hostEntry) continue;
+        const hostKey = normalizeHostKey(hostEntry.host || key);
+        entry.hostData[hostKey] = {
+          host: hostKey,
+          hostLabel: hostEntry.hostLabel || hostEntry.host || key || hostKey,
+          name: hostEntry.name || '',
+          updatedAt: typeof hostEntry.updatedAt === 'number' ? hostEntry.updatedAt : (rawEntry.updatedAt || 0),
+          columns: cloneColumns(hostEntry.columns)
+        };
+        ensureHostOrder(entry, hostKey);
+      }
+    } else {
+      const hostKey = normalizeHostKey(rawEntry.host || HOST);
+      entry.hostData[hostKey] = {
+        host: hostKey,
+        hostLabel: rawEntry.host || hostKey,
+        name: rawEntry.name || '',
+        updatedAt: rawEntry.updatedAt || 0,
+        columns: cloneColumns(rawEntry.columns)
+      };
+      ensureHostOrder(entry, hostKey);
+    }
+    entry.lastUpdatedAt = Math.max(
+      0,
+      ...Object.values(entry.hostData || {}).map(hostEntry => hostEntry && hostEntry.updatedAt ? hostEntry.updatedAt : 0)
+    );
+    if (!entry.hostOrder.length) entry.hostOrder = Object.keys(entry.hostData || {});
+    return entry;
+  }
 
   function createNavigatorDefaults() {
     return {
@@ -347,9 +400,10 @@
     const base = createUpdateState();
     if (!data || typeof data !== 'object') return base;
     base.lastCheckedAt = typeof data.lastCheckedAt === 'number' ? data.lastCheckedAt : 0;
-    base.latestVersion = typeof data.latestVersion === 'string' && data.latestVersion ? data.latestVersion : APP_VERSION;
-    base.downloadUrl = typeof data.downloadUrl === 'string' ? data.downloadUrl : '';
-    base.notes = typeof data.notes === 'string' ? data.notes : '';
+    const verStr = typeof data.latestVersion === 'string' && data.latestVersion ? String(data.latestVersion).trim().replace(/[^0-9.]/g, '') : '';
+    base.latestVersion = verStr || APP_VERSION;
+    base.downloadUrl = typeof data.downloadUrl === 'string' ? String(data.downloadUrl).trim() : '';
+    base.notes = typeof data.notes === 'string' ? String(data.notes).trim() : '';
     base.available = compareVersions(APP_VERSION, base.latestVersion) < 0;
     return base;
   }
@@ -442,6 +496,133 @@
     return detectSearchNotFoundAlert();
   }
 
+  const SPINNER_DEFAULTS = {
+    lines: 12,
+    length: 7,
+    width: 5,
+    radius: 10,
+    scale: 1,
+    corners: 1,
+    color: '#6ef2b6',
+    fadeColor: 'transparent',
+    animation: 'spinner-line-fade-default',
+    rotate: 0,
+    direction: 1,
+    speed: 1.2,
+    zIndex: 2e9,
+    className: 'spinner',
+    top: '50%',
+    left: '50%',
+    shadow: '0 0 1px transparent',
+    position: 'absolute'
+  };
+
+  function Spinner(opts) {
+    this.opts = Object.assign({}, SPINNER_DEFAULTS, opts || {});
+    this.el = null;
+  }
+
+  Spinner.prototype.spin = function spin(target) {
+    this.stop();
+    this.el = document.createElement('div');
+    this.el.className = this.opts.className;
+    this.el.setAttribute('role', 'progressbar');
+    this.el.style.position = this.opts.position;
+    this.el.style.width = '0';
+    this.el.style.zIndex = String(this.opts.zIndex);
+    this.el.style.left = this.opts.left;
+    this.el.style.top = this.opts.top;
+    this.el.style.transform = `scale(${this.opts.scale})`;
+    if (target) target.insertBefore(this.el, target.firstChild || null);
+    drawSpinnerLines(this.el, this.opts);
+    return this;
+  };
+
+  Spinner.prototype.stop = function stop() {
+    if (this.el && this.el.parentNode) this.el.parentNode.removeChild(this.el);
+    this.el = null;
+    return this;
+  };
+
+  function spinnerColor(color, idx) {
+    return typeof color === 'string' ? color : color[idx % color.length];
+  }
+
+  function drawSpinnerLines(el, opts) {
+    const borderRadius = `${Math.round(opts.corners * opts.width * 500) / 1000}px`;
+    let shadow = 'none';
+    if (opts.shadow === true) shadow = '0 2px 4px #000';
+    else if (typeof opts.shadow === 'string') shadow = opts.shadow;
+    const shadows = parseSpinnerBoxShadow(shadow);
+    for (let i = 0; i < opts.lines; i += 1) {
+      const degrees = Math.trunc((360 / opts.lines) * i + opts.rotate);
+      const backgroundLine = document.createElement('div');
+      backgroundLine.style.position = 'absolute';
+      backgroundLine.style.top = `${-opts.width / 2}px`;
+      backgroundLine.style.width = `${opts.length + opts.width}px`;
+      backgroundLine.style.height = `${opts.width}px`;
+      backgroundLine.style.background = spinnerColor(opts.fadeColor, i);
+      backgroundLine.style.borderRadius = borderRadius;
+      backgroundLine.style.transformOrigin = 'left';
+      backgroundLine.style.transform = `rotate(${degrees}deg) translateX(${opts.radius}px)`;
+      let delay = (i * opts.direction) / opts.lines / opts.speed;
+      delay -= 1 / opts.speed;
+      const line = document.createElement('div');
+      line.style.width = '100%';
+      line.style.height = '100%';
+      line.style.background = spinnerColor(opts.color, i);
+      line.style.borderRadius = borderRadius;
+      line.style.boxShadow = normalizeSpinnerShadow(shadows, degrees);
+      line.style.animation = `${1 / opts.speed}s linear ${delay}s infinite ${opts.animation}`;
+      backgroundLine.appendChild(line);
+      el.appendChild(backgroundLine);
+    }
+  }
+
+  function parseSpinnerBoxShadow(boxShadow) {
+    const regex = /^\s*([a-zA-Z]+\s+)?(-?\d+(\.\d+)?)([a-zA-Z]*)\s+(-?\d+(\.\d+)?)([a-zA-Z]*)(.*)$/;
+    const shadows = [];
+    boxShadow.split(',').forEach(shadow => {
+      const matches = shadow.match(regex);
+      if (!matches) return;
+      const x = Number(matches[2]);
+      const y = Number(matches[5]);
+      let xUnits = matches[4];
+      let yUnits = matches[7];
+      if (x === 0 && !xUnits) xUnits = yUnits;
+      if (y === 0 && !yUnits) yUnits = xUnits;
+      if (xUnits !== yUnits) return;
+      shadows.push({
+        prefix: matches[1] || '',
+        x,
+        y,
+        xUnits,
+        yUnits,
+        end: matches[8]
+      });
+    });
+    return shadows;
+  }
+
+  function normalizeSpinnerShadow(shadows, degrees) {
+    const normalized = [];
+    for (const shadow of shadows) {
+      const [nx, ny] = rotateOffset(shadow.x, shadow.y, degrees);
+      normalized.push(`${shadow.prefix}${nx}${shadow.xUnits} ${ny}${shadow.yUnits}${shadow.end}`);
+    }
+    return normalized.join(', ');
+  }
+
+  function rotateOffset(x, y, degrees) {
+    const radians = (degrees * Math.PI) / 180;
+    const sin = Math.sin(radians);
+    const cos = Math.cos(radians);
+    return [
+      Math.round((x * cos + y * sin) * 1000) / 1000,
+      Math.round((-x * sin + y * cos) * 1000) / 1000
+    ];
+  }
+
   // ---------- Общие утилиты ----------
   function cloneColumns(columns) {
     return (Array.isArray(columns) ? columns : []).map(c => ({
@@ -480,14 +661,20 @@
 
   function upsertStoreEntry({ sku, name, host, columns }) {
     if (!sku) return;
+    const hostKey = normalizeHostKey(host || HOST);
+    if (!storeData.items[sku]) storeData.items[sku] = createEmptyStoreEntry(sku);
+    const entry = storeData.items[sku];
     const payload = {
-      sku,
+      host: hostKey,
+      hostLabel: host || HOST || hostKey,
       name: name || '',
-      host: host || HOST,
       updatedAt: Date.now(),
       columns: cloneColumns(columns)
     };
-    storeData.items[sku] = payload;
+    entry.hostData[hostKey] = payload;
+    ensureHostOrder(entry, hostKey);
+    entry.lastUpdatedAt = Math.max(entry.lastUpdatedAt || 0, payload.updatedAt);
+    storeData.items[sku] = entry;
     ensureSkuOrderFirst(sku);
     persistStore(storeData);
   }
@@ -605,6 +792,26 @@ style.textContent = `
     .storage-name { font: 12px/1.3 system-ui,-apple-system,Segoe UI,Roboto,Arial; color: #c9d2ff; }
     .storage-meta { font: 11px/1.3 system-ui,-apple-system,Segoe UI,Roboto,Arial; color: #8b92a3; margin-top: 4px; }
     .storage-actions { display: flex; align-items: center; gap: 6px; }
+.storage-host-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.storage-host { border: 1px solid #1b1c21; border-radius: 8px; padding: 6px 8px; background: #111216; }
+.storage-host-header { display: flex; align-items: center; gap: 8px; }
+.storage-host-name { font: 600 12px/1.2 system-ui,-apple-system,Segoe UI,Roboto,Arial; color: #d7ddff; }
+.storage-host-meta { font: 11px/1.2 system-ui,-apple-system,Segoe UI,Roboto,Arial; color: #9aa0a6; }
+.storage-host-actions { margin-left: auto; display: flex; gap: 6px; }
+.storage-compare { margin-top: 8px; border: 1px solid #202134; border-radius: 8px; padding: 8px; background: #0d0d13; }
+.storage-compare.hidden { display: none; }
+.storage-compare-table { width: 100%; border-collapse: collapse; font: 12px/1.2 ui-monospace,Menlo,Consolas,monospace; color: #f5f5f5; }
+.storage-compare-table th,
+.storage-compare-table td { border: 1px solid #2a2b3a; padding: 4px 6px; text-align: left; }
+.storage-compare-table th { background: #171827; color: #d0d4ff; }
+.update-spinner { width: 34px; height: 34px; position: relative; display: none; }
+.update-spinner.active { display: inline-flex; align-items: center; justify-content: center; }
+.update-spinner.hidden { display: none !important; }
+.spinner { position: relative; }
+@keyframes spinner-line-fade-default {
+  0%, 100% { opacity: 0.22; }
+  50% { opacity: 1; }
+}
 .storage-empty { color: #8a8f99; font-size: 12px; padding: 6px 0; }
 .storage-sentinel { text-align: center; padding: 10px; font: 12px/1.3 system-ui,-apple-system,Segoe UI,Roboto,Arial; color: #9aa0a6; }
 .btn-sm { font-size: 11px; padding: 4px 6px; }
@@ -754,6 +961,7 @@ style.textContent = `
         <span class="hint" id="status"></span>
         <span class="hint version-label" id="versionLabel"></span>
         <button class="btn btn-sm" id="updateRequestBtn">Запросить обновление</button>
+        <div class="update-spinner hidden" id="updateSpinner"></div>
       </div>
     </div>
   `;
@@ -802,6 +1010,8 @@ style.textContent = `
   const skuToolsCancelBtn = shadow.getElementById('skuToolsCancel');
   const versionLabel = shadow.getElementById('versionLabel');
   const updateRequestBtn = shadow.getElementById('updateRequestBtn');
+  const updateSpinnerHost = shadow.getElementById('updateSpinner');
+  let updateSpinnerInstance = null;
   let footerStatusTimer = null;
   const tabButtons = Array.from(shadow.querySelectorAll('.tab'));
   const tabSections = {
@@ -2012,6 +2222,33 @@ style.textContent = `
     setConfigVisible(false);
   }
 
+  function toggleUpdateSpinner(active) {
+    if (!updateSpinnerHost) return;
+    if (active) {
+      if (!updateSpinnerInstance) {
+        updateSpinnerInstance = new Spinner({
+          color: '#6ef2b6',
+          fadeColor: 'rgba(110,242,182,0.2)',
+          lines: 12,
+          length: 8,
+          width: 4,
+          radius: 10,
+          speed: 1.2,
+          scale: 0.7
+        });
+      }
+      updateSpinnerHost.classList.add('active');
+      updateSpinnerHost.classList.remove('hidden');
+      updateSpinnerInstance.spin(updateSpinnerHost);
+      if (updateRequestBtn) updateRequestBtn.style.display = 'none';
+    } else {
+      if (updateSpinnerInstance) updateSpinnerInstance.stop();
+      updateSpinnerHost.classList.remove('active');
+      updateSpinnerHost.classList.add('hidden');
+      if (updateRequestBtn) updateRequestBtn.style.display = '';
+    }
+  }
+
   function initUpdateUi() {
     refreshVersionLabel();
     updateUpdateButtonUi();
@@ -2029,9 +2266,19 @@ style.textContent = `
   function refreshVersionLabel() {
     if (!versionLabel) return;
     const hasUpdate = updateState && updateState.available && updateState.latestVersion;
-    const suffix = hasUpdate ? ` · доступна v${updateState.latestVersion}` : '';
-    versionLabel.textContent = `v${APP_VERSION}${suffix}`;
-    versionLabel.title = hasUpdate ? (updateState.notes || 'Доступна новая версия') : 'Текущая версия';
+    if (!hasUpdate) {
+      versionLabel.textContent = `v${APP_VERSION}`;
+      versionLabel.title = 'Текущая версия';
+      return;
+    }
+    const latestVer = String(updateState.latestVersion).replace(/[^0-9.]/g, '');
+    if (latestVer && latestVer !== APP_VERSION) {
+      versionLabel.textContent = `v${APP_VERSION} · доступна v${latestVer}`;
+      versionLabel.title = updateState.notes || 'Доступна новая версия';
+    } else {
+      versionLabel.textContent = `v${APP_VERSION}`;
+      versionLabel.title = 'Текущая версия';
+    }
   }
 
   function updateUpdateButtonUi() {
@@ -2039,21 +2286,27 @@ style.textContent = `
     updateRequestBtn.classList.remove('btn-accent');
     updateRequestBtn.disabled = false;
     if (!UPDATE_CONFIG.infoUrl) {
+      toggleUpdateSpinner(false);
       updateRequestBtn.textContent = 'Настроить обновления';
       updateRequestBtn.title = 'Укажите UPDATE_CONFIG.infoUrl';
       return;
     }
     if (updateState && updateState.checking) {
+      toggleUpdateSpinner(true);
       updateRequestBtn.textContent = 'Проверяем...';
       updateRequestBtn.disabled = true;
       updateRequestBtn.title = 'Пожалуйста, подождите';
       return;
     }
+    toggleUpdateSpinner(false);
     if (updateState && updateState.available && (updateState.downloadUrl || UPDATE_CONFIG.downloadUrl)) {
-      updateRequestBtn.textContent = `Обновить до v${updateState.latestVersion}`;
-      updateRequestBtn.classList.add('btn-accent');
-      updateRequestBtn.title = updateState.notes || 'Доступно обновление';
-      return;
+      const latestVer = String(updateState.latestVersion || '').replace(/[^0-9.]/g, '');
+      if (latestVer && latestVer !== APP_VERSION) {
+        updateRequestBtn.textContent = `Установить обновление v${latestVer}`;
+        updateRequestBtn.classList.add('btn-accent');
+        updateRequestBtn.title = updateState.notes || 'Доступно обновление';
+        return;
+      }
     }
     updateRequestBtn.textContent = 'Запросить обновление';
     updateRequestBtn.title = 'Проверить актуальную версию';
@@ -2065,12 +2318,10 @@ style.textContent = `
       return;
     }
     if (updateState && updateState.available) {
-      const targetUrl = updateState.downloadUrl || UPDATE_CONFIG.downloadUrl;
-      if (!targetUrl) {
-        setFooterStatus('Ссылка на обновление не настроена', 'warn');
-        return;
-      }
-      openUpdateLink(targetUrl);
+      // Tampermonkey автоматически обновит скрипт через @updateURL
+      // Просто показываем сообщение пользователю
+      const latestVer = String(updateState.latestVersion || '').replace(/[^0-9.]/g, '');
+      setFooterStatus(`Обновление v${latestVer} будет установлено автоматически при следующей проверке Tampermonkey`, 'ok', { persist: true });
       return;
     }
     checkForUpdates();
@@ -2088,14 +2339,15 @@ style.textContent = `
     try {
       const info = await fetchUpdateInfo(UPDATE_CONFIG.infoUrl);
       updateState.lastCheckedAt = now();
-      updateState.latestVersion = info.version || APP_VERSION;
-      updateState.downloadUrl = info.downloadUrl || UPDATE_CONFIG.downloadUrl || '';
-      updateState.notes = info.notes || '';
-      updateState.available = compareVersions(APP_VERSION, updateState.latestVersion) < 0;
+      const versionStr = String(info.version || APP_VERSION).trim().replace(/[^0-9.]/g, '');
+      updateState.latestVersion = versionStr;
+      updateState.downloadUrl = String(info.downloadUrl || UPDATE_CONFIG.downloadUrl || '').trim();
+      updateState.notes = String(info.notes || '').trim();
+      updateState.available = compareVersions(APP_VERSION, versionStr) < 0;
       persistUpdateState();
       refreshVersionLabel();
-      const msg = updateState.available
-        ? `Доступно обновление v${updateState.latestVersion}`
+      const msg = updateState.available && versionStr && versionStr !== APP_VERSION
+        ? `Доступно обновление v${versionStr}`
         : 'У вас актуальная версия';
       const highlightStable = !updateState.available && msg === 'У вас актуальная версия';
       if (!silent) setFooterStatus(msg, updateState.available ? 'ok' : '', { highlight: highlightStable });
@@ -2129,31 +2381,6 @@ style.textContent = `
     return { version: text };
   }
 
-  function openUpdateLink(url) {
-    if (!url) {
-      setFooterStatus('Ссылка на обновление не указана', 'warn');
-      return;
-    }
-    setFooterStatus('Открываем обновление...', 'ok');
-    try {
-      if (typeof GM_openInTab === 'function') {
-        GM_openInTab(url, { active: true, insert: true });
-      } else {
-        const win = window.open(url, '_blank', 'noopener');
-        if (!win) location.href = url;
-      }
-      if (UPDATE_CONFIG.reloadAfterInstall) {
-        setTimeout(() => {
-          try {
-            location.reload();
-          } catch (_) {}
-        }, 4000);
-      }
-    } catch (err) {
-      console.warn('[PDW] cannot open update url', err);
-      setFooterStatus('не удалось открыть обновление', 'warn');
-    }
-  }
 
   attachNavigatorHandlers();
   setupConfigUi();
@@ -2251,16 +2478,18 @@ style.textContent = `
     btnLabel.textContent = `${total} товар${plural}`;
   }
 
-  function autoStoreEntry(columns, sku, name) {
+  function autoStoreEntry(columns, sku, name, host = HOST) {
     if (!sku || !columns.length) return { changed: false, message: 'нет данных' };
     const entry = getStoreEntry(sku);
-    if (entry && columnsEqual(entry.columns, columns)) {
-      return { changed: false, message: 'данные актуальны' };
+    const hostKey = normalizeHostKey(host);
+    const existingHostEntry = entry && entry.hostData ? entry.hostData[hostKey] : null;
+    if (existingHostEntry && columnsEqual(existingHostEntry.columns, columns)) {
+      return { changed: false, message: `данные ${existingHostEntry.hostLabel || hostKey} актуальны` };
     }
-    upsertStoreEntry({ sku, name, host: HOST, columns });
+    upsertStoreEntry({ sku, name, host, columns });
     return {
       changed: true,
-      message: entry ? `данные ${sku} обновлены` : `товар ${sku} добавлен`
+      message: existingHostEntry ? `данные ${sku} (${existingHostEntry.hostLabel || hostKey}) обновлены` : `товар ${sku} (${host}) добавлен`
     };
   }
 
@@ -2302,7 +2531,7 @@ style.textContent = `
         currentSku = sku || '';
         currentName = name || '';
         csvBox.value = toCsvHorizontal(columns);
-        const storeResult = autoStoreEntry(columns, sku, name);
+        const storeResult = autoStoreEntry(columns, sku, name, HOST);
         if (storeResult.changed) {
           renderStorageList();
         }
@@ -2336,6 +2565,9 @@ style.textContent = `
   }
 
   function createStorageItem(entry) {
+    const hostKeys = getEntryHostKeys(entry);
+    if (!hostKeys.length) return null;
+    const primaryHost = entry.hostData[hostKeys[0]] || {};
     const item = document.createElement('div');
     item.className = 'storage-item';
 
@@ -2349,20 +2581,20 @@ style.textContent = `
     skuEl.textContent = entry.sku;
     const nameEl = document.createElement('span');
     nameEl.className = 'storage-name';
-    nameEl.textContent = entry.name || '—';
+    nameEl.textContent = primaryHost.name || '—';
     info.appendChild(skuEl);
     info.appendChild(nameEl);
 
     const actions = document.createElement('div');
     actions.className = 'storage-actions';
-    const copyBtn = document.createElement('button');
-    copyBtn.className = 'btn btn-sm';
-    copyBtn.textContent = 'CSV';
-    copyBtn.addEventListener('click', async () => {
-      const text = toCsvHorizontal(entry.columns);
-      const ok = await copyTextAdvanced(text);
-      setFooterStatus(ok ? `CSV ${entry.sku} скопирован` : `не удалось скопировать ${entry.sku}`, ok ? 'ok' : 'warn');
-    });
+    let compareBtn = null;
+    let compareBox = null;
+    if (hostKeys.length > 1) {
+      compareBtn = document.createElement('button');
+      compareBtn.className = 'btn btn-sm';
+      compareBtn.textContent = 'Сравнить сайты';
+      actions.appendChild(compareBtn);
+    }
     const deleteBtn = document.createElement('button');
     deleteBtn.className = 'btn btn-icon danger';
     deleteBtn.title = 'Удалить товар';
@@ -2373,7 +2605,7 @@ style.textContent = `
       setFooterStatus(`товар ${entry.sku} удалён`, 'warn');
       updateLauncherStatus('ready');
     });
-    actions.append(copyBtn, deleteBtn);
+    actions.appendChild(deleteBtn);
 
     header.appendChild(info);
     header.appendChild(actions);
@@ -2381,19 +2613,146 @@ style.textContent = `
 
     const meta = document.createElement('div');
     meta.className = 'storage-meta';
-    const metaParts = [`полей: ${entry.columns.length}`];
-    if (entry.host) metaParts.push(entry.host);
-    const ts = formatTimestamp(entry.updatedAt);
-    if (ts) metaParts.push(ts);
+    const metaParts = [`сайтов: ${hostKeys.length}`];
+    if (entry.lastUpdatedAt) metaParts.push(formatTimestamp(entry.lastUpdatedAt));
     meta.textContent = metaParts.join(' · ');
     item.appendChild(meta);
+
+    const hostList = document.createElement('div');
+    hostList.className = 'storage-host-list';
+    hostKeys.forEach(hostKey => {
+      const hostEntry = entry.hostData[hostKey];
+      if (!hostEntry) return;
+      const hostBlock = document.createElement('div');
+      hostBlock.className = 'storage-host';
+      const hostHeader = document.createElement('div');
+      hostHeader.className = 'storage-host-header';
+      const hostNameEl = document.createElement('span');
+      hostNameEl.className = 'storage-host-name';
+      hostNameEl.textContent = hostEntry.hostLabel || hostKey;
+      const hostMeta = document.createElement('span');
+      hostMeta.className = 'storage-host-meta';
+      const hostMetaParts = [`полей: ${hostEntry.columns.length}`];
+      const hostTs = formatTimestamp(hostEntry.updatedAt);
+      if (hostTs) hostMetaParts.push(hostTs);
+      hostMeta.textContent = hostMetaParts.join(' · ');
+      const hostActions = document.createElement('div');
+      hostActions.className = 'storage-host-actions';
+      const hostCopyBtn = document.createElement('button');
+      hostCopyBtn.className = 'btn btn-sm';
+      hostCopyBtn.textContent = 'CSV';
+      hostCopyBtn.addEventListener('click', async () => {
+        const text = toCsvHorizontal(hostEntry.columns);
+        const ok = await copyTextAdvanced(text);
+        setFooterStatus(
+          ok
+            ? `CSV ${entry.sku} (${hostEntry.hostLabel || hostKey}) скопирован`
+            : `не удалось скопировать ${entry.sku} (${hostEntry.hostLabel || hostKey})`,
+          ok ? 'ok' : 'warn'
+        );
+      });
+      hostActions.appendChild(hostCopyBtn);
+      hostHeader.appendChild(hostNameEl);
+      hostHeader.appendChild(hostMeta);
+      hostHeader.appendChild(hostActions);
+      hostBlock.appendChild(hostHeader);
+      if (hostEntry.name && hostEntry.name !== (primaryHost.name || '')) {
+        const hostNameLine = document.createElement('div');
+        hostNameLine.className = 'storage-name';
+        hostNameLine.textContent = hostEntry.name;
+        hostBlock.appendChild(hostNameLine);
+      }
+      hostList.appendChild(hostBlock);
+    });
+    item.appendChild(hostList);
+
+    if (hostKeys.length > 1) {
+      compareBox = document.createElement('div');
+      compareBox.className = 'storage-compare hidden';
+      compareBox.appendChild(buildComparisonTable(entry, hostKeys));
+      item.appendChild(compareBox);
+    }
+
+    if (compareBtn && compareBox) {
+      compareBtn.addEventListener('click', () => {
+        compareBox.classList.toggle('hidden');
+        compareBtn.textContent = compareBox.classList.contains('hidden') ? 'Сравнить сайты' : 'Скрыть сравнение';
+      });
+    }
 
     return item;
   }
 
+  function buildComparisonTable(entry, hostKeys) {
+    const table = document.createElement('table');
+    table.className = 'storage-compare-table';
+    const thead = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    const titleCell = document.createElement('th');
+    titleCell.textContent = 'Параметр';
+    headerRow.appendChild(titleCell);
+    hostKeys.forEach(hostKey => {
+      const hostEntry = entry.hostData[hostKey];
+      const hostCell = document.createElement('th');
+      hostCell.textContent = hostEntry ? (hostEntry.hostLabel || hostKey) : hostKey;
+      headerRow.appendChild(hostCell);
+    });
+    thead.appendChild(headerRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    const rows = [];
+    const nameRow = { label: 'Название', values: {} };
+    hostKeys.forEach(hostKey => {
+      const hostEntry = entry.hostData[hostKey];
+      nameRow.values[hostKey] = (hostEntry && hostEntry.name) || '—';
+    });
+    rows.push(nameRow);
+
+    const fieldMap = new Map();
+    hostKeys.forEach(hostKey => {
+      const hostEntry = entry.hostData[hostKey];
+      const cols = (hostEntry && hostEntry.columns) || [];
+      cols.forEach((col, idx) => {
+        const key = columnKey(col) || `${hostKey}:${idx}`;
+        if (!fieldMap.has(key)) {
+          fieldMap.set(key, {
+            label: col.ruLabel || col.field || `Поле ${fieldMap.size + 1}`,
+            values: {}
+          });
+        }
+        fieldMap.get(key).values[hostKey] = col.value || '';
+      });
+    });
+
+    const fieldRows = Array.from(fieldMap.values()).sort((a, b) =>
+      a.label.localeCompare(b.label, 'ru', { numeric: true, sensitivity: 'base' })
+    );
+    rows.push(...fieldRows);
+
+    rows.forEach(row => {
+      const tr = document.createElement('tr');
+      const labelCell = document.createElement('td');
+      labelCell.textContent = row.label;
+      tr.appendChild(labelCell);
+      hostKeys.forEach(hostKey => {
+        const td = document.createElement('td');
+        const value = row.values[hostKey];
+        td.textContent = value != null && value !== '' ? value : '—';
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+
+    table.appendChild(tbody);
+    return table;
+  }
+
   function renderStorageList() {
     storageListEl.innerHTML = '';
-    const entries = storeData.order.map(sku => storeData.items[sku]).filter(Boolean);
+    const entries = storeData.order
+      .map(sku => storeData.items[sku])
+      .filter(entry => hasHostData(entry));
     if (!entries.length) {
       if (copyAllBtn) copyAllBtn.disabled = true;
       if (clearAllBtn) clearAllBtn.disabled = true;
@@ -2426,7 +2785,8 @@ style.textContent = `
     function appendChunk() {
       const limit = Math.min(entries.length, index + CHUNK);
       for (; index < limit; index += 1) {
-        storageListEl.insertBefore(createStorageItem(entries[index]), sentinel);
+        const node = createStorageItem(entries[index]);
+        if (node) storageListEl.insertBefore(node, sentinel);
       }
       if (index >= entries.length) {
         sentinel.textContent = `Показаны все ${entries.length}`;
@@ -2925,7 +3285,7 @@ style.textContent = `
     return rows.map(r => r.map(v => escapeCsvValue(v, d)).join(d)).join('\n');
   }
 
-  function buildStoreCsv(orderLines = []) {
+  function getPreferredSkuOrder(orderLines = []) {
     const preferredOrder = [];
     const seen = new Set();
     if (Array.isArray(orderLines)) {
@@ -2941,8 +3301,24 @@ style.textContent = `
       seen.add(sku);
       preferredOrder.push(sku);
     }
-    const entries = preferredOrder.map(sku => storeData.items[sku]).filter(Boolean);
-    if (!entries.length) return '';
+    return preferredOrder;
+  }
+
+  function buildStoreCsv(orderLines = []) {
+    const preferredOrder = getPreferredSkuOrder(orderLines);
+    const hostRows = [];
+    for (const sku of preferredOrder) {
+      const entry = storeData.items[sku];
+      if (!entry) continue;
+      const hostKeys = getEntryHostKeys(entry);
+      hostKeys.forEach(hostKey => {
+        const hostEntry = entry.hostData[hostKey];
+        if (!hostEntry) return;
+        hostRows.push({ sku, hostKey, hostEntry });
+      });
+    }
+    if (!hostRows.length) return '';
+
     const d = TSV_DELIM;
     const keyIndex = new Map();
     const headers = [];
@@ -2954,9 +3330,11 @@ style.textContent = `
     }
 
     ensureKey('field:sku', 'sku');
+    ensureKey('meta:host', 'host');
     ensureKey('field:name', 'name');
-    for (const entry of entries) {
-      for (const col of entry.columns) {
+    for (const row of hostRows) {
+      const cols = row.hostEntry.columns || [];
+      for (const col of cols) {
         const key = columnKey(col);
         if (!key) continue;
         const label = col.field || col.ruLabel || key;
@@ -2966,13 +3344,16 @@ style.textContent = `
 
     const csvRows = [];
     csvRows.push(headers.map(label => escapeCsvValue(label, d)));
-    for (const entry of entries) {
+    for (const rowData of hostRows) {
       const row = new Array(headers.length).fill('');
       const skuIdx = keyIndex.get('field:sku');
-      if (skuIdx !== undefined) row[skuIdx] = entry.sku || '';
+      if (skuIdx !== undefined) row[skuIdx] = rowData.sku || '';
+      const hostIdx = keyIndex.get('meta:host');
+      if (hostIdx !== undefined) row[hostIdx] = rowData.hostEntry.hostLabel || rowData.hostKey;
       const nameIdx = keyIndex.get('field:name');
-      if (nameIdx !== undefined) row[nameIdx] = entry.name || '';
-      for (const col of entry.columns) {
+      if (nameIdx !== undefined) row[nameIdx] = rowData.hostEntry.name || '';
+      const cols = rowData.hostEntry.columns || [];
+      for (const col of cols) {
         const key = columnKey(col);
         const idx = key ? keyIndex.get(key) : undefined;
         if (idx === undefined) continue;
