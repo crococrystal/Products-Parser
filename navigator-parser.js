@@ -132,7 +132,7 @@
   const APP_VERSION = '4.0';
   const UPDATE_CONFIG = {
     infoUrl: 'https://raw.githubusercontent.com/crococrystal/Products-Parser/main/latest.json', // URL к JSON манифесту с информацией об обновлениях
-    downloadUrl: 'https://raw.githubusercontent.com/crococrystal/Products-Parser/main/navigator-parser.user.js', // Прямая ссылка на .user.js файл (опционально, можно указать в манифесте)
+    downloadUrl: 'https://raw.githubusercontent.com/crococrystal/Products-Parser/main/navigator-parser.js', // Прямая ссылка на скрипт (опционально, можно указать в манифесте)
     autoCheck: false, // set true to ping infoUrl on launch (respects autoCheckIntervalMs)
     autoCheckIntervalMs: 6 * 60 * 60 * 1000,
     reloadAfterInstall: false

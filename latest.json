@@ -1,6 +1,6 @@
 {
   "version": "4.0",
-  "downloadUrl": "https://raw.githubusercontent.com/crococrystal/Products-Parser/main/navigator-parser.user.js",
+  "downloadUrl": "https://raw.githubusercontent.com/crococrystal/Products-Parser/main/navigator-parser.js",
   "notes": "Обновление системы навигации и парсинга товаров"
 }
 
