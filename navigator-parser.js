@@ -131,6 +131,14 @@
   const IS_FMARK = /fmark\.ru$/.test(HOST);
   const STORAGE_KEY = '__PDW_NAV_PARSER_STATE_V1__';
   const UPDATE_STATE_KEY = '__PDW_NAV_UPDATE_STATE_V1__';
+  // Система версий:
+  // - APP_VERSION: техническая версия скрипта (должна совпадать с @version в заголовке)
+  // - Версия в latest.json: версия для отображения пользователю
+  // Для перехода на V5, V6 и т.д. просто измените обе версии:
+  //   1. @version в заголовке (строка 4)
+  //   2. APP_VERSION здесь (строка ниже)
+  //   3. version в latest.json
+  // Пример: для V5.0 -> @version 5.0, APP_VERSION = '5.0', latest.json: "version": "5.0"
   const APP_VERSION = '4.2';
   const UPDATE_CONFIG = {
     infoUrl: 'https://raw.githubusercontent.com/crococrystal/Products-Parser/main/latest.json', // URL к JSON манифесту с информацией об обновлениях
@@ -541,7 +549,7 @@
   Spinner.prototype.stop = function stop() {
     if (this.el && this.el.parentNode) this.el.parentNode.removeChild(this.el);
     this.el = null;
-    return this;
+    return this;ну
   };
 
   function spinnerColor(color, idx) {
@@ -2265,15 +2273,24 @@ style.textContent = `
 
   function refreshVersionLabel() {
     if (!versionLabel) return;
+    // Показываем только версию из манифеста (latest.json), скрываем техническую APP_VERSION
     const hasUpdate = updateState && updateState.available && updateState.latestVersion;
     if (!hasUpdate) {
       versionLabel.textContent = `v${APP_VERSION}`;
       versionLabel.title = 'Текущая версия';
       return;
     }
-    const latestVer = String(updateState.latestVersion).replace(/[^0-9.]/g, '');
+    // Извлекаем только версию из манифеста, убираем все лишнее
+    let latestVer = String(updateState.latestVersion || '').trim();
+    // Убираем все кроме цифр и точек
+    latestVer = latestVer.replace(/[^0-9.]/g, '');
+    // Убираем дублирование (если версия типа "4.24.2" -> "4.2")
+    const parts = latestVer.split('.');
+    if (parts.length > 2) {
+      latestVer = parts.slice(0, 2).join('.');
+    }
     if (latestVer && latestVer !== APP_VERSION) {
-      versionLabel.textContent = `v${APP_VERSION} · доступна v${latestVer}`;
+      versionLabel.textContent = `Доступно обновление: v${latestVer}`;
       versionLabel.title = updateState.notes || 'Доступна новая версия';
     } else {
       versionLabel.textContent = `v${APP_VERSION}`;
@@ -2300,7 +2317,12 @@ style.textContent = `
     }
     toggleUpdateSpinner(false);
     if (updateState && updateState.available && (updateState.downloadUrl || UPDATE_CONFIG.downloadUrl)) {
-      const latestVer = String(updateState.latestVersion || '').replace(/[^0-9.]/g, '');
+      let latestVer = String(updateState.latestVersion || '').trim().replace(/[^0-9.]/g, '');
+      // Убираем дублирование версии (если "4.24.2" -> "4.2")
+      const parts = latestVer.split('.');
+      if (parts.length > 2) {
+        latestVer = parts.slice(0, 2).join('.');
+      }
       if (latestVer && latestVer !== APP_VERSION) {
         updateRequestBtn.textContent = `Установить обновление v${latestVer}`;
         updateRequestBtn.classList.add('btn-accent');
@@ -2321,7 +2343,9 @@ style.textContent = `
       // Tampermonkey автоматически обновит скрипт через @updateURL
       // Просто показываем сообщение пользователю
       const latestVer = String(updateState.latestVersion || '').replace(/[^0-9.]/g, '');
-      setFooterStatus(`Обновление v${latestVer} будет установлено автоматически при следующей проверке Tampermonkey`, 'ok', { persist: true });
+      if (latestVer && latestVer !== APP_VERSION) {
+        setFooterStatus(`Обновление v${latestVer} будет установлено автоматически при следующей проверке Tampermonkey`, 'ok', { persist: true });
+      }
       return;
     }
     checkForUpdates();
@@ -2339,7 +2363,12 @@ style.textContent = `
     try {
       const info = await fetchUpdateInfo(UPDATE_CONFIG.infoUrl);
       updateState.lastCheckedAt = now();
-      const versionStr = String(info.version || APP_VERSION).trim().replace(/[^0-9.]/g, '');
+      let versionStr = String(info.version || APP_VERSION).trim().replace(/[^0-9.]/g, '');
+      // Убираем дублирование версии (если "4.24.2" -> "4.2")
+      const parts = versionStr.split('.');
+      if (parts.length > 2) {
+        versionStr = parts.slice(0, 2).join('.');
+      }
       updateState.latestVersion = versionStr;
       updateState.downloadUrl = String(info.downloadUrl || UPDATE_CONFIG.downloadUrl || '').trim();
       updateState.notes = String(info.notes || '').trim();
