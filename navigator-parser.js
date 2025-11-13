@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Product Data Widget — horizontal CSV
 // @namespace    alexcrystal.tools
-// @version      2.0
+// @version      4.1
 // @description  Кнопка "Данные товара" → парсинг .props_table → горизонтальная таблица + CSV/TSV
 // @match        *://*/*
 // @run-at       document-end
@@ -129,7 +129,7 @@
   const IS_FMARK = /fmark\.ru$/.test(HOST);
   const STORAGE_KEY = '__PDW_NAV_PARSER_STATE_V1__';
   const UPDATE_STATE_KEY = '__PDW_NAV_UPDATE_STATE_V1__';
-  const APP_VERSION = '4.0';
+  const APP_VERSION = '4.1';
   const UPDATE_CONFIG = {
     infoUrl: 'https://raw.githubusercontent.com/crococrystal/Products-Parser/main/latest.json', // URL к JSON манифесту с информацией об обновлениях
     downloadUrl: 'https://raw.githubusercontent.com/crococrystal/Products-Parser/main/navigator-parser.js', // Прямая ссылка на скрипт (опционально, можно указать в манифесте)
@@ -210,7 +210,8 @@
       pendingSku: '',
       delayPlan: [],
       lastProcessedIndex: -1,
-      lastProcessedSku: ''
+      lastProcessedSku: '',
+      lastHighlightIndex: -1
     };
   }
 
@@ -254,6 +255,7 @@
       : [];
     base.lastProcessedIndex = Number.isInteger(data.lastProcessedIndex) ? data.lastProcessedIndex : -1;
     base.lastProcessedSku = typeof data.lastProcessedSku === 'string' ? data.lastProcessedSku : '';
+    base.lastHighlightIndex = Number.isInteger(data.lastHighlightIndex) ? data.lastHighlightIndex : -1;
     return base;
   }
 
@@ -436,6 +438,10 @@
     return SEARCH_NOT_FOUND_RE.test(text.toLowerCase());
   }
 
+  function isProductContextInvalid() {
+    return detectSearchNotFoundAlert();
+  }
+
   // ---------- Общие утилиты ----------
   function cloneColumns(columns) {
     return (Array.isArray(columns) ? columns : []).map(c => ({
@@ -609,6 +615,7 @@ style.textContent = `
 .footer { display: flex; align-items: center; gap: 10px; padding: 10px; border-top: 1px solid #232325; background: #0e0e10; flex-wrap: wrap; }
 .hint { color: #9aa0a6; font-size: 12px; }
 .hint.ok { color: #36f8a4; }
+.hint.highlight { color: #6ef2b6; font-size: 13px; font-weight: 600; }
 .hint.warn { color: #ffc857; }
 #navCount { font-size: 14px; font-weight: 600; color: #f8f9ff; }
 #navEta { font-size: 13px; font-weight: 600; color: #cbd2ff; }
@@ -795,6 +802,7 @@ style.textContent = `
   const skuToolsCancelBtn = shadow.getElementById('skuToolsCancel');
   const versionLabel = shadow.getElementById('versionLabel');
   const updateRequestBtn = shadow.getElementById('updateRequestBtn');
+  let footerStatusTimer = null;
   const tabButtons = Array.from(shadow.querySelectorAll('.tab'));
   const tabSections = {
     nav: shadow.getElementById('tab-nav'),
@@ -1145,11 +1153,28 @@ style.textContent = `
     }
   }
 
-  function setFooterStatus(text, mode = '') {
+  function setFooterStatus(text, mode = '', options = {}) {
     if (!status) return;
+    const opts = options || {};
+    const persist = !!opts.persist;
+    const highlight = !!opts.highlight;
     status.textContent = text || '';
-    status.classList.remove('ok', 'warn');
+    status.classList.remove('ok', 'warn', 'highlight');
     if (mode) status.classList.add(mode);
+    if (highlight) status.classList.add('highlight');
+    if (footerStatusTimer) {
+      clearTimeout(footerStatusTimer);
+      footerStatusTimer = null;
+    }
+    if (text && !persist) {
+      footerStatusTimer = setTimeout(() => {
+        footerStatusTimer = null;
+        if (status) {
+          status.textContent = '';
+          status.classList.remove('ok', 'warn', 'highlight');
+        }
+      }, 6000);
+    }
   }
 
   function parseSkuInput(text) {
@@ -1280,15 +1305,31 @@ style.textContent = `
     navTextareaLock = true;
     navTextarea.value = serializeNavigatorLines(navigatorState.lines);
     navTextareaLock = false;
+    if (!navigatorState.lines.length) {
+      navigatorState.lastHighlightIndex = -1;
+    } else if (
+      typeof navigatorState.lastHighlightIndex === 'number' &&
+      (navigatorState.lastHighlightIndex < 0 || navigatorState.lastHighlightIndex >= navigatorState.lines.length)
+    ) {
+      navigatorState.lastHighlightIndex = -1;
+    }
     refreshLastProcessedMarker();
     updateNavCount();
     updateNavHighlight();
   }
 
+  function getHighlightIndex() {
+    const idx = typeof navigatorState.lastHighlightIndex === 'number' ? navigatorState.lastHighlightIndex : -1;
+    if (idx >= 0 && idx < navigatorState.lines.length) return idx;
+    const fallback = navigatorState.lastProcessedIndex;
+    if (fallback >= 0 && fallback < navigatorState.lines.length) return fallback;
+    return -1;
+  }
+
   function updateNavHighlight() {
     if (!navLineHighlight || !navTextarea) return;
-    const lastIdx = navigatorState.lastProcessedIndex;
-    if (lastIdx < 0 || lastIdx >= navigatorState.lines.length) {
+    const highlightIdx = getHighlightIndex();
+    if (highlightIdx < 0) {
       navLineHighlight.style.display = 'none';
       return;
     }
@@ -1300,7 +1341,7 @@ style.textContent = `
     const scrollTop = navTextarea.scrollTop || 0;
     
     // Позиция строки в тексте
-    const lineTop = lastIdx * lineHeight + paddingTop;
+    const lineTop = highlightIdx * lineHeight + paddingTop;
     // Видимая позиция с учетом скролла (относительно видимой области textarea)
     const visibleTop = lineTop - scrollTop;
     
@@ -1622,8 +1663,14 @@ style.textContent = `
     if (flag === '✅') {
       navigatorState.lastProcessedIndex = idx;
       navigatorState.lastProcessedSku = sku;
+      navigatorState.lastHighlightIndex = idx;
     } else if (navigatorState.lastProcessedSku === sku) {
       refreshLastProcessedMarker();
+    }
+    if (flag === '❌') {
+      navigatorState.lastHighlightIndex = idx;
+    } else if (!flag && navigatorState.lastHighlightIndex === idx) {
+      navigatorState.lastHighlightIndex = -1;
     }
     renderNavTextarea();
     if (shouldFocus) focusNavLine(idx, { select: flag === '❌' });
@@ -1898,6 +1945,7 @@ style.textContent = `
         navigatorState.awaitingParser = false;
         navigatorState.pendingSku = '';
         navigatorState.delayPlan = [];
+        navigatorState.lastHighlightIndex = -1;
         refreshLastProcessedMarker();
         renderNavTextarea();
         navEnsureDelaySettings();
@@ -2013,7 +2061,7 @@ style.textContent = `
 
   function handleUpdateButtonClick() {
     if (!UPDATE_CONFIG.infoUrl && !(updateState && updateState.available)) {
-      setFooterStatus('Укажите UPDATE_CONFIG.infoUrl, чтобы проверять обновления', 'warn');
+      setFooterStatus('Укажите UPDATE_CONFIG.infoUrl, чтобы проверять обновления', 'warn', { persist: true });
       return;
     }
     if (updateState && updateState.available) {
@@ -2030,7 +2078,7 @@ style.textContent = `
 
   async function checkForUpdates({ silent = false } = {}) {
     if (!UPDATE_CONFIG.infoUrl) {
-      if (!silent) setFooterStatus('URL проверки обновлений не указан', 'warn');
+      if (!silent) setFooterStatus('URL проверки обновлений не указан', 'warn', { persist: true });
       return;
     }
     if (updateState.checking) return;
@@ -2049,7 +2097,8 @@ style.textContent = `
       const msg = updateState.available
         ? `Доступно обновление v${updateState.latestVersion}`
         : 'У вас актуальная версия';
-      if (!silent) setFooterStatus(msg, updateState.available ? 'ok' : '');
+      const highlightStable = !updateState.available && msg === 'У вас актуальная версия';
+      if (!silent) setFooterStatus(msg, updateState.available ? 'ok' : '', { highlight: highlightStable });
     } catch (err) {
       console.warn('[PDW] update check failed', err);
       if (!silent) setFooterStatus(`Ошибка проверки: ${err.message}`, 'warn');
@@ -2221,6 +2270,18 @@ style.textContent = `
     updateLauncherStatus('syncing');
     requestAnimationFrame(() => {
       try {
+        if (isProductContextInvalid()) {
+          lastColumns = [];
+          currentSku = '';
+          currentName = '';
+          csvBox.value = '';
+          setFooterStatus('товар не найден', 'warn', { highlight: true });
+          updateLauncherStatus('ready');
+          if (navigatorState.awaitingParser && navigatorState.pendingSku) {
+            handleSkuNotFound(navigatorState.pendingSku);
+          }
+          return;
+        }
         const pairs = parsePairs();
         const result = buildColumns(pairs);
         const columns = result.columns;
